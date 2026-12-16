@@ -1,0 +1,22 @@
+{
+  "name": "popchat",
+  "productName": "Popchat",
+  "version": "1.0.0",
+  "description": "Affiche par-dessus l'écran les images, vidéos et sons envoyés par tes potes",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "local.popchat",
+    "files": ["main.js", "preload.js", "settings.html", "icon.png"],
+    "win": { "icon": "icon.png" },
+    "nsis": { "oneClick": true, "perMachine": false }
+  }
+}

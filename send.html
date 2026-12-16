@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Livechat — envoyer</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 40px auto; padding: 0 16px; background: #18181b; color: #efeff1; }
+  h1 { color: #bf94ff; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input, button { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 16px; }
+  button { margin-top: 20px; background: #9147ff; border: 0; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .5; }
+  #status { margin-top: 14px; min-height: 1.4em; }
+  details { margin-top: 30px; color: #adadb8; }
+  summary { cursor: pointer; font-weight: 600; }
+  .row { display: flex; gap: 10px; }
+  .row button { margin-top: 0; background: #3a3a3d; }
+</style>
+</head>
+<body>
+<h1>Livechat</h1>
+<form id="f">
+  <label for="from">Ton pseudo</label>
+  <input id="from" maxlength="30">
+  <label for="file">Fichier (image, vidéo, son, 50 Mo max)</label>
+  <input id="file" type="file" accept="image/*,video/mp4,video/webm,audio/*">
+  <label for="text">Texte affiché</label>
+  <input id="text" maxlength="200">
+  <label for="secret">Mot de passe (si le streamer en a mis un)</label>
+  <input id="secret" type="password" autocomplete="off">
+  <button id="go">Envoyer à l'écran</button>
+</form>
+<div id="status" role="status"></div>
+<details>
+  <summary>Streamer</summary>
+  <p>Mets le mot de passe streamer (ADMIN) dans le champ « Mot de passe » ci-dessus.</p>
+  <div class="row">
+    <button type="button" id="skip">Passer</button>
+    <button type="button" id="clear">Tout vider</button>
+  </div>
+</details>
+<script>
+  const $ = id => document.getElementById(id), status = $('status');
+  $('from').value = localStorage.from || '';
+
+  const kindOf = type => /^(image|video|audio)\//.exec(type)?.[1];
+
+  $('f').onsubmit = async e => {
+    e.preventDefault();
+    const file = $('file').files[0], headers = { 'x-secret': $('secret').value };
+    localStorage.from = $('from').value;
+    $('go').disabled = true; status.textContent = 'Envoi…';
+    try {
+      let url = '', kind = 'text';
+      if (file) {
+        kind = kindOf(file.type);
+        if (!kind) throw new Error('format non supporté');
+        const r = await fetch('/upload', { method: 'POST', headers: { ...headers, 'Content-Type': file.type }, body: file });
+        const d = await r.json(); if (!r.ok) throw new Error(d.error);
+        url = d.url;
+      }
+      if (kind === 'text' && !$('text').value.trim()) throw new Error('mets un fichier ou du texte');
+      const r = await fetch('/send', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, url, text: $('text').value, from: $('from').value }) });
+      const d = await r.json(); if (!r.ok) throw new Error(d.error);
+      status.textContent = `Envoyé ! (${d.viewers} écran(s) connecté(s))`;
+      $('file').value = ''; $('text').value = '';
+    } catch (err) { status.textContent = 'Erreur : ' + err.message; }
+    $('go').disabled = false;
+  };
+
+  for (const action of ['skip', 'clear']) $(action).onclick = async () => {
+    const r = await fetch('/' + action, { method: 'POST', headers: { 'x-secret': $('secret').value } });
+    status.textContent = r.ok ? (action === 'skip' ? 'Passé.' : 'File vidée.') : 'Erreur : ' + (await r.json()).error;
+  };
+</script>
+</body>
+</html>
