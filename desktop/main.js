@@ -6,7 +6,8 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 const CONFIG = path.join(app.getPath('userData'), 'config.json');
 const load = () => { try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch { return {}; } };
-let config = { server: '', volume: 0.7, ...load() };
+const FIRST_RUN = !fs.existsSync(CONFIG);
+let config = { server: 'https://popchat-5mni.onrender.com', key: '', volume: 0.7, ...load() };
 const save = () => fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2));
 
 let overlay, settings, tray, muted = false, retry;
@@ -94,13 +95,13 @@ ipcMain.handle('save-config', (_e, next) => {
 
 app.whenReady().then(() => {
   // Premier lancement : démarrer avec Windows par défaut.
-  if (!fs.existsSync(CONFIG) && app.isPackaged) app.setLoginItemSettings({ openAtLogin: true });
+  if (FIRST_RUN && app.isPackaged) app.setLoginItemSettings({ openAtLogin: true });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')));
   tray.on('click', () => tray.popUpContextMenu());
   createOverlay();
   refreshTray();
   globalShortcut.register('Ctrl+Alt+P', toggleMute);
-  if (!config.server) openSettings();
+  if (FIRST_RUN) openSettings(); // le mot de passe reste à taper
 });
 
 app.on('second-instance', openSettings);
