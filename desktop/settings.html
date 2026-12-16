@@ -37,6 +37,7 @@
   popchat.get().then(c => { $('server').value = c.server; $('key').value = c.key || ''; $('volume').value = c.volume; $('autostart').checked = c.autostart; showVol(); });
   $('f').onsubmit = async e => {
     e.preventDefault();
+    $('msg').textContent = 'Vérification du mot de passe… (jusqu\'à 1 min si le serveur dort)';
     const err = await popchat.save({ server: $('server').value, key: $('key').value, volume: $('volume').value, autostart: $('autostart').checked });
     $('msg').textContent = err || 'Enregistré ! Tu peux fermer cette fenêtre.';
   };

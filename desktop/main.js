@@ -79,12 +79,21 @@ function refreshTray() {
 }
 
 ipcMain.handle('get-config', () => ({ ...config, autostart: app.getLoginItemSettings().openAtLogin }));
-ipcMain.handle('save-config', (_e, next) => {
+ipcMain.handle('save-config', async (_e, next) => {
   let url;
   try { url = new URL(next.server); } catch { return 'Adresse invalide'; }
   // http seulement en local : sinon le mot de passe circulerait en clair.
   const local = ['localhost', '127.0.0.1'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) return 'L\'adresse doit commencer par https://';
+  if (!next.key) return 'Mets le mot de passe';
+  // On vérifie le mot de passe avant d'enregistrer (Render gratuit peut mettre ~1 min à se réveiller).
+  let r;
+  try {
+    r = await fetch(new URL('/check', url.origin), { headers: { 'x-secret': next.key }, signal: AbortSignal.timeout(90000) });
+  } catch { return 'Serveur injoignable : vérifie l\'adresse et ta connexion'; }
+  if (r.status === 403) return 'Mot de passe incorrect';
+  if (r.status === 429) return 'Trop d\'essais : réessaie dans 15 min';
+  if (!r.ok && r.status !== 404) return 'Le serveur a répondu une erreur (' + r.status + ')'; // 404 = serveur pas encore à jour
   config = { server: url.origin, key: String(next.key || ''), volume: Math.min(1, Math.max(0, +next.volume || 0)) };
   save();
   app.setLoginItemSettings({ openAtLogin: !!next.autostart });

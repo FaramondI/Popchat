@@ -1,7 +1,7 @@
 {
   "name": "popchat",
   "productName": "Popchat",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Affiche par-dessus l'écran les images, vidéos et sons envoyés par tes potes",
   "main": "main.js",
   "private": true,
@@ -15,8 +15,19 @@
   },
   "build": {
     "appId": "local.popchat",
-    "files": ["main.js", "preload.js", "settings.html", "icon.png"],
-    "win": { "icon": "icon.png", "artifactName": "Popchat-Setup-${version}.${ext}" },
-    "nsis": { "oneClick": true, "perMachine": false }
+    "files": [
+      "main.js",
+      "preload.js",
+      "settings.html",
+      "icon.png"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "artifactName": "Popchat-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false
+    }
   }
 }

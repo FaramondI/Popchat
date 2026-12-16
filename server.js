@@ -70,7 +70,7 @@ http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
 
   // Toute route protégée : refuse les IP bloquées, compte les mauvais mots de passe.
-  if (url.pathname === '/events' || req.method === 'POST') {
+  if (url.pathname === '/events' || url.pathname === '/check' || req.method === 'POST') {
     if (blocked(req)) return json(res, 429, { error: 'trop d\'essais, réessaie dans 15 min' });
     const ok = url.pathname === '/skip' || url.pathname === '/clear' ? isAdmin(req) : authed(req);
     if (!ok) { failed(req); return json(res, 403, { error: 'mauvais mot de passe' }); }
@@ -80,6 +80,8 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return fs.createReadStream(path.join(__dirname, url.pathname === '/' ? 'send.html' : 'overlay.html')).pipe(res);
   }
+
+  if (req.method === 'GET' && url.pathname === '/check') return json(res, 200, { ok: true }); // mot de passe bon
 
   if (req.method === 'GET' && url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',

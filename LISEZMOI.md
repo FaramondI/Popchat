@@ -13,7 +13,7 @@ Tes potes envoient une image, une vidéo, un son ou un texte : ça s'affiche sur
 Le dossier `desktop/` contient une appli Windows : une fenêtre transparente, toujours au premier plan,
 que les clics traversent, et qui affiche l'overlay sur tout l'écran.
 
-- Installer : lancer `desktop/release/Popchat-Setup-1.3.0.exe` (à envoyer à tes potes).
+- Installer : lancer `desktop/release/Popchat-Setup-1.4.0.exe` (à envoyer à tes potes).
   Windows SmartScreen va prévenir « éditeur inconnu » : *Informations complémentaires → Exécuter quand même*.
 - Au premier lancement : entrer l'adresse Render, régler le volume. Démarrer avec Windows est coché par défaut.
 - Icône près de l'horloge : envoyer un truc, pause, recharger, démarrer avec Windows, réglages, quitter.
