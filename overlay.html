@@ -63,14 +63,27 @@
     else { if (el) el.onerror = done; timer = setTimeout(done, IMAGE_MS); }
   }
 
-  const es = new EventSource('/events?key=' + encodeURIComponent(q.get('key') || ''));
-  es.onerror = () => { if (es.readyState === EventSource.CLOSED) document.title = 'Mot de passe incorrect'; };
-  es.onmessage = e => {
+  const key = encodeURIComponent(q.get('key') || '');
+  const onMsg = e => {
     const m = JSON.parse(e.data);
     if (m.kind === 'clear') queue.length = 0;
     if (m.kind === 'skip' || m.kind === 'clear') return finish && finish();
     queue.push(m); next();
   };
+  // EventSource gives up for good after a 502/503 (server restarting or waking up): reconnect ourselves.
+  function connect() {
+    const es = new EventSource('/events?key=' + key);
+    es.onmessage = onMsg;
+    es.onopen = () => { document.title = 'Livechat overlay'; };
+    es.onerror = () => {
+      if (es.readyState !== EventSource.CLOSED) return;
+      fetch('/check?key=' + key).then(r => {
+        if (r.status === 403) document.title = 'Mot de passe incorrect';
+        else setTimeout(connect, 5000);
+      }, () => setTimeout(connect, 5000));
+    };
+  }
+  connect();
 </script>
 </body>
 </html>
