@@ -1,7 +1,7 @@
 {
   "name": "popchat",
   "productName": "Popchat",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Affiche par-dessus l'écran les images, vidéos et sons envoyés par tes potes",
   "main": "main.js",
   "private": true,

@@ -5,41 +5,97 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'">
 <title>Popchat — réglages</title>
 <style>
-  body { font-family: system-ui, sans-serif; background: #18181b; color: #efeff1; margin: 0; padding: 24px; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; background: #18181b; color: #efeff1; margin: 0; padding: 22px 24px; }
   h1 { margin: 0 0 4px; color: #bf94ff; font-size: 22px; }
-  p { margin: 0 0 18px; color: #adadb8; font-size: 14px; }
-  label { display: block; margin: 14px 0 6px; font-weight: 600; }
-  input[type=url], input[type=password] { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 15px; }
-  input[type=range] { width: 100%; }
+  p { margin: 0 0 6px; color: #adadb8; font-size: 13px; }
+  fieldset { border: 1px solid #3a3a44; border-radius: 12px; margin: 14px 0 0; padding: 4px 14px 14px; }
+  legend { padding: 0 6px; color: #bf94ff; font-weight: 700; font-size: 14px; }
+  label { display: block; margin: 12px 0 5px; font-weight: 600; font-size: 14px; }
+  label output { float: right; font-weight: 400; color: #adadb8; }
+  input[type=url], input[type=password], select { width: 100%; padding: 9px; border-radius: 8px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 14px; }
+  input[type=range] { width: 100%; accent-color: #9147ff; }
+  input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid #bf94ff; outline-offset: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; width: 150px; aspect-ratio: 16 / 9; padding: 4px;
+    border: 2px solid #444; border-radius: 8px; background: #26262c; }
+  .grid label { margin: 0; position: relative; }
+  .grid input { position: absolute; opacity: 0; }
+  .grid span { display: block; height: 100%; border-radius: 4px; background: #34343c; cursor: pointer; }
+  .grid input:checked + span { background: #9147ff; }
+  .grid input:focus-visible + span { outline: 2px solid #bf94ff; }
   .check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
-  button { margin-top: 20px; width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #9147ff; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
+  button { margin-top: 18px; width: 100%; padding: 11px; border: 0; border-radius: 8px; background: #9147ff; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
+  button:disabled { opacity: .6; }
   #msg { margin-top: 10px; min-height: 1.2em; font-size: 14px; }
+  kbd { background: #34343c; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
 </style>
 </head>
 <body>
 <h1>Popchat</h1>
-<p>Les envois de tes potes s'affichent par-dessus ton écran. Pause : Ctrl+Alt+P.</p>
+<p>Les envois de tes potes s'affichent par-dessus ton écran.</p>
+<p><kbd>Ctrl+Alt+P</kbd> pause · <kbd>Ctrl+Alt+S</kbd> passer le message en cours (chez toi seulement)</p>
 <form id="f">
-  <label for="server">Adresse du serveur</label>
-  <input id="server" type="url" placeholder="https://ton-livechat.onrender.com" required>
-  <label for="key">Mot de passe</label>
-  <input id="key" type="password" autocomplete="off">
-  <label for="volume">Volume : <span id="vol"></span></label>
-  <input id="volume" type="range" min="0" max="1" step="0.05">
+  <fieldset>
+    <legend>Connexion</legend>
+    <label for="server">Adresse du serveur</label>
+    <input id="server" type="url" placeholder="https://ton-livechat.onrender.com" required>
+    <label for="key">Mot de passe</label>
+    <input id="key" type="password" autocomplete="off">
+  </fieldset>
+
+  <fieldset>
+    <legend>Affichage</legend>
+    <label for="display">Écran</label>
+    <select id="display"></select>
+    <label id="poslabel">Position</label>
+    <div class="grid" role="radiogroup" aria-labelledby="poslabel" id="pos"></div>
+    <label for="size">Taille max des images et vidéos <output id="sizeOut"></output></label>
+    <input id="size" type="range" min="20" max="100" step="5">
+    <label for="image">Durée d'une image ou d'un texte <output id="imageOut"></output></label>
+    <input id="image" type="range" min="2" max="30" step="1">
+    <label for="max">Durée max d'une vidéo ou d'un son <output id="maxOut"></output></label>
+    <input id="max" type="range" min="5" max="120" step="5">
+    <label for="volume">Volume <output id="volumeOut"></output></label>
+    <input id="volume" type="range" min="0" max="1" step="0.05">
+  </fieldset>
+
   <label class="check"><input id="autostart" type="checkbox"> Démarrer avec Windows</label>
-  <button>Enregistrer</button>
+  <button id="save">Enregistrer et tester</button>
 </form>
-<div id="msg" role="status"></div>
+<div id="msg" role="status" aria-live="polite"></div>
 <script>
   const $ = id => document.getElementById(id);
-  const showVol = () => $('vol').textContent = Math.round($('volume').value * 100) + ' %';
-  $('volume').oninput = showVol;
-  popchat.get().then(c => { $('server').value = c.server; $('key').value = c.key || ''; $('volume').value = c.volume; $('autostart').checked = c.autostart; showVol(); });
+  const POS = [['top-left', 'en haut à gauche'], ['top', 'en haut'], ['top-right', 'en haut à droite'],
+               ['left', 'à gauche'], ['center', 'au centre'], ['right', 'à droite'],
+               ['bottom-left', 'en bas à gauche'], ['bottom', 'en bas'], ['bottom-right', 'en bas à droite']];
+  for (const [v, name] of POS) {
+    const l = document.createElement('label'), i = document.createElement('input'), s = document.createElement('span');
+    i.type = 'radio'; i.name = 'pos'; i.value = v; i.setAttribute('aria-label', name); l.title = name;
+    l.append(i, s); $('pos').append(l);
+  }
+  const show = {
+    size: v => v + ' %', image: v => v + ' s', max: v => v + ' s', volume: v => Math.round(v * 100) + ' %',
+  };
+  for (const k in show) $(k).oninput = () => $(k + 'Out').textContent = show[k]($(k).value);
+
+  popchat.get().then(c => {
+    $('server').value = c.server; $('key').value = c.key || ''; $('autostart').checked = c.autostart;
+    for (const d of c.displays) $('display').add(new Option(d.label, d.id, false, d.id === c.display));
+    (document.querySelector(`input[name=pos][value="${c.pos}"]`) || document.querySelector('input[value=center]')).checked = true;
+    for (const k in show) { $(k).value = c[k]; $(k).oninput(); }
+  });
+
   $('f').onsubmit = async e => {
     e.preventDefault();
+    $('save').disabled = true;
     $('msg').textContent = 'Vérification du mot de passe… (jusqu\'à 1 min si le serveur dort)';
-    const err = await popchat.save({ server: $('server').value, key: $('key').value, volume: $('volume').value, autostart: $('autostart').checked });
-    $('msg').textContent = err || 'Enregistré ! Tu peux fermer cette fenêtre.';
+    const err = await popchat.save({
+      server: $('server').value, key: $('key').value, autostart: $('autostart').checked, display: $('display').value,
+      pos: document.querySelector('input[name=pos]:checked').value,
+      size: $('size').value, image: $('image').value, max: $('max').value, volume: $('volume').value,
+    });
+    $('msg').textContent = err || 'Enregistré ! Un message de test va s\'afficher là où tu l\'as choisi.';
+    $('save').disabled = false;
   };
 </script>
 </body>

@@ -81,7 +81,7 @@ http.createServer((req, res) => {
     return fs.createReadStream(path.join(__dirname, url.pathname === '/' ? 'send.html' : 'overlay.html')).pipe(res);
   }
 
-  if (req.method === 'GET' && url.pathname === '/check') return json(res, 200, { ok: true }); // mot de passe bon
+  if (req.method === 'GET' && url.pathname === '/check') return json(res, 200, { ok: true, viewers: clients.size }); // mot de passe bon
 
   if (req.method === 'GET' && url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',

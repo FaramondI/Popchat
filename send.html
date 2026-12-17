@@ -3,78 +3,194 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Popchat — envoyer</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 40px auto; padding: 0 16px; background: #18181b; color: #efeff1; }
-  h1 { color: #bf94ff; }
-  label { display: block; margin: 14px 0 4px; font-weight: 600; }
-  input, button { width: 100%; box-sizing: border-box; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #26262c; color: inherit; font-size: 16px; }
-  button { margin-top: 20px; background: #9147ff; border: 0; font-weight: 700; cursor: pointer; }
-  button:disabled { opacity: .5; }
-  #status { margin-top: 14px; min-height: 1.4em; }
-  details { margin-top: 30px; color: #adadb8; }
+  :root { --bg: #18181b; --card: #26262c; --line: #3a3a44; --text: #efeff1; --muted: #adadb8; --accent: #9147ff; --accent2: #bf94ff; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px 16px 40px; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  h1 { margin: 0; color: var(--accent2); font-size: 28px; }
+  #live { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  #live::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #666; }
+  #live.on::before { background: #00e676; } #live.wait::before { background: #ffb300; }
+  label { display: block; margin: 16px 0 6px; font-weight: 600; }
+  input[type=text], input[type=password] { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: inherit; font-size: 16px; }
+  input:focus-visible, button:focus-visible, #drop:focus-within { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
+  #drop { position: relative; display: block; margin: 0; border: 2px dashed var(--line); border-radius: 14px; background: var(--card);
+    padding: 22px; text-align: center; cursor: pointer; font-weight: 400; color: var(--muted); transition: border-color .15s, background .15s; }
+  #drop.over { border-color: var(--accent2); background: #2f2a3d; }
+  #drop strong { display: block; color: var(--text); font-size: 17px; margin-bottom: 4px; }
+  #drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+  #preview { display: none; position: relative; margin-top: 10px; border-radius: 14px; background: var(--card); padding: 10px; text-align: center; }
+  #preview.show { display: block; }
+  #preview img, #preview video { max-width: 100%; max-height: 260px; border-radius: 10px; }
+  #preview audio { width: 100%; }
+  #preview .name { font-size: 13px; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
+  #remove { position: absolute; top: 6px; right: 6px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(0,0,0,.7); color: #fff; font-size: 18px; cursor: pointer; }
+
+  .count { float: right; font-weight: 400; font-size: 13px; color: var(--muted); }
+  #keybox.saved #keyfield { display: none; }
+  #keybox:not(.saved) #keysaved { display: none; }
+  #keysaved { margin-top: 16px; font-size: 14px; color: var(--muted); }
+  .link { background: none; border: 0; color: var(--accent2); text-decoration: underline; cursor: pointer; font-size: inherit; padding: 0; }
+
+  #go { margin-top: 22px; width: 100%; padding: 14px; border-radius: 12px; border: 0; background: var(--accent); color: #fff; font-size: 18px; font-weight: 800; cursor: pointer; }
+  #go:disabled { opacity: .55; cursor: default; }
+  progress { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--accent); }
+  progress:not([value]) { display: none; }
+  #status { margin-top: 12px; min-height: 1.4em; }
+  #status.ok { color: #00e676; } #status.err { color: #ff6b6b; }
+
+  details { margin-top: 34px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; }
   summary { cursor: pointer; font-weight: 600; }
-  .row { display: flex; gap: 10px; }
-  .row button { margin-top: 0; background: #3a3a3d; }
+  .row { display: flex; gap: 10px; margin-top: 10px; }
+  .row button { flex: 1; padding: 11px; border-radius: 10px; border: 0; background: #3a3a3d; color: var(--text); font-weight: 700; font-size: 15px; cursor: pointer; }
 </style>
 </head>
 <body>
-<h1>Popchat</h1>
+<header>
+  <h1>Popchat</h1>
+  <div id="live" role="status">…</div>
+</header>
 <form id="f">
+  <label id="drop" for="file">
+    <strong>Choisis, glisse ou colle un fichier</strong>
+    Image, GIF, vidéo ou son · 50 Mo max
+    <input id="file" type="file" accept="image/*,video/mp4,video/webm,audio/*">
+  </label>
+  <div id="preview"><button type="button" id="remove" aria-label="Retirer le fichier">×</button><div id="media"></div><div class="name" id="fname"></div></div>
+
+  <label for="text">Texte <span class="count" id="count">0/200</span></label>
+  <input id="text" type="text" maxlength="200" placeholder="Optionnel avec un fichier">
   <label for="from">Ton pseudo</label>
-  <input id="from" maxlength="30">
-  <label for="file">Fichier (image, vidéo, son, 50 Mo max)</label>
-  <input id="file" type="file" accept="image/*,video/mp4,video/webm,audio/*">
-  <label for="text">Texte affiché</label>
-  <input id="text" maxlength="200">
-  <label for="secret">Mot de passe (retenu sur cet appareil)</label>
-  <input id="secret" type="password" autocomplete="off">
+  <input id="from" type="text" maxlength="30" autocomplete="nickname">
+
+  <div id="keybox">
+    <div id="keysaved">🔒 Mot de passe enregistré sur cet appareil · <button type="button" class="link" id="changekey">changer</button></div>
+    <div id="keyfield">
+      <label for="secret">Mot de passe</label>
+      <input id="secret" type="password" autocomplete="off">
+    </div>
+  </div>
+
   <button id="go">Envoyer à l'écran</button>
+  <progress id="bar" max="1"></progress>
 </form>
-<div id="status" role="status"></div>
+<div id="status" role="status" aria-live="polite"></div>
+
 <details>
   <summary>Streamer</summary>
-  <p>Mets le mot de passe streamer (ADMIN) dans le champ « Mot de passe » ci-dessus.</p>
+  <p>Avec le mot de passe streamer (ADMIN) : ces boutons agissent sur tous les écrans, et tu n'as pas de délai entre deux envois.</p>
   <div class="row">
-    <button type="button" id="skip">Passer</button>
-    <button type="button" id="clear">Tout vider</button>
+    <button type="button" id="skip">⏭ Passer</button>
+    <button type="button" id="clear">🗑 Tout vider</button>
   </div>
 </details>
 <script>
-  const $ = id => document.getElementById(id), status = $('status');
+  const $ = id => document.getElementById(id), status = $('status'), MAX_MB = 50;
+  let file = null, url = null;
   $('from').value = localStorage.from || '';
   $('secret').value = localStorage.secret || '';
+  $('keybox').classList.toggle('saved', !!localStorage.secret);
+  $('changekey').onclick = () => { $('keybox').classList.remove('saved'); $('secret').focus(); };
 
   const kindOf = type => /^(image|video|audio)\//.exec(type)?.[1];
+  const say = (text, cls = '') => { status.textContent = text; status.className = cls; };
+  const key = () => $('secret').value;
+
+  // --- Écrans connectés (réveille aussi le serveur s'il dort) ---
+  let wakeTimer;
+  async function refreshLive() {
+    const live = $('live');
+    if (!key()) { live.className = ''; live.textContent = 'Mot de passe requis'; return; }
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => { live.className = 'wait'; live.textContent = 'Réveil du serveur…'; }, 2500);
+    try {
+      const r = await fetch('/check', { headers: { 'x-secret': key() } });
+      const d = await r.json().catch(() => ({}));
+      clearTimeout(wakeTimer);
+      if (r.status === 403) { live.className = ''; live.textContent = 'Mauvais mot de passe'; return; }
+      if (!r.ok) throw 0;
+      live.className = d.viewers ? 'on' : '';
+      live.textContent = d.viewers == null ? 'En ligne' : d.viewers + (d.viewers > 1 ? ' écrans connectés' : ' écran connecté');
+    } catch { clearTimeout(wakeTimer); live.className = 'wait'; live.textContent = 'Serveur injoignable'; }
+  }
+  refreshLive(); setInterval(() => document.hidden || refreshLive(), 20000);
+  $('secret').onchange = refreshLive;
+
+  // --- Fichier : choisir, glisser, coller ---
+  function setFile(f) {
+    if (url) URL.revokeObjectURL(url);
+    file = f || null; url = null;
+    $('media').replaceChildren();
+    $('preview').classList.toggle('show', !!file);
+    $('drop').style.display = file ? 'none' : '';
+    const kind = file && kindOf(file.type);
+    $('go').textContent = { image: 'Envoyer l\'image', video: 'Envoyer la vidéo', audio: 'Envoyer le son' }[kind] || 'Envoyer à l\'écran';
+    if (!file) { $('file').value = ''; return; }
+    if (!kind) { say('Format non supporté : ' + (file.type || file.name), 'err'); return setFile(null); }
+    if (file.size > MAX_MB * 1024 * 1024) { say(`Trop lourd (${(file.size / 1048576).toFixed(0)} Mo, max ${MAX_MB} Mo)`, 'err'); return setFile(null); }
+    say('');
+    url = URL.createObjectURL(file);
+    const el = document.createElement(kind === 'image' ? 'img' : kind);
+    el.src = url; el.alt = ''; if (kind !== 'image') { el.controls = true; el.volume = .5; }
+    $('media').append(el);
+    $('fname').textContent = file.name + ' · ' + (file.size < 1048576 ? Math.ceil(file.size / 1024) + ' Ko' : (file.size / 1048576).toFixed(1) + ' Mo');
+  }
+  $('file').onchange = () => setFile($('file').files[0]);
+  $('remove').onclick = () => setFile(null);
+  const drop = $('drop');
+  for (const ev of ['dragenter', 'dragover']) document.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); });
+  for (const ev of ['dragleave', 'drop']) document.addEventListener(ev, e => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) drop.classList.remove('over'); });
+  document.addEventListener('drop', e => { const f = e.dataTransfer.files[0]; if (f) setFile(f); });
+  document.addEventListener('paste', e => { const f = [...e.clipboardData.files][0]; if (f) { e.preventDefault(); setFile(f); } });
+  $('text').oninput = () => $('count').textContent = $('text').value.length + '/200';
+
+  // --- Envoi (XHR pour voir la progression des gros fichiers) ---
+  function upload(f) {
+    return new Promise((ok, ko) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', '/upload');
+      x.setRequestHeader('x-secret', key()); x.setRequestHeader('Content-Type', f.type);
+      x.upload.onprogress = e => { if (e.lengthComputable) $('bar').value = e.loaded / e.total; };
+      x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status < 300 ? ok(d.url) : ko(new Error(d.error || 'erreur ' + x.status)); };
+      x.onerror = () => ko(new Error('connexion perdue'));
+      x.send(f);
+    });
+  }
 
   $('f').onsubmit = async e => {
     e.preventDefault();
-    const file = $('file').files[0], headers = { 'x-secret': $('secret').value };
+    const text = $('text').value.trim();
+    if (!file && !text) return say('Mets un fichier ou du texte', 'err');
+    if (!key()) { $('keybox').classList.remove('saved'); $('secret').focus(); return say('Mets le mot de passe', 'err'); }
     localStorage.from = $('from').value;
-    $('go').disabled = true; status.textContent = 'Envoi…';
+    $('go').disabled = true; say(file ? 'Envoi du fichier…' : 'Envoi…');
+    if (file) $('bar').value = 0;
     try {
-      let url = '', kind = 'text';
-      if (file) {
-        kind = kindOf(file.type);
-        if (!kind) throw new Error('format non supporté');
-        const r = await fetch('/upload', { method: 'POST', headers: { ...headers, 'Content-Type': file.type }, body: file });
-        const d = await r.json(); if (!r.ok) throw new Error(d.error);
-        url = d.url;
-      }
-      if (kind === 'text' && !$('text').value.trim()) throw new Error('mets un fichier ou du texte');
-      const r = await fetch('/send', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind, url, text: $('text').value, from: $('from').value }) });
+      const media = file ? await upload(file) : '';
+      const r = await fetch('/send', { method: 'POST', headers: { 'x-secret': key(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: file ? kindOf(file.type) : 'text', url: media, text, from: $('from').value }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
-      localStorage.secret = $('secret').value; // retenu seulement s'il est bon
-      status.textContent = `Envoyé ! (${d.viewers} écran(s) connecté(s))`;
-      $('file').value = ''; $('text').value = '';
-    } catch (err) { status.textContent = 'Erreur : ' + err.message; }
+      localStorage.secret = key(); // retenu seulement s'il est bon
+      $('keybox').classList.add('saved');
+      say(`Envoyé ! Affiché sur ${d.viewers} écran${d.viewers > 1 ? 's' : ''}.`, 'ok');
+      setFile(null); $('text').value = ''; $('count').textContent = '0/200';
+      refreshLive();
+    } catch (err) {
+      if (/mot de passe/.test(err.message)) $('keybox').classList.remove('saved');
+      say('Erreur : ' + err.message, 'err');
+    }
+    $('bar').removeAttribute('value');
     $('go').disabled = false;
   };
 
   for (const action of ['skip', 'clear']) $(action).onclick = async () => {
-    const r = await fetch('/' + action, { method: 'POST', headers: { 'x-secret': $('secret').value } });
-    status.textContent = r.ok ? (action === 'skip' ? 'Passé.' : 'File vidée.') : 'Erreur : ' + (await r.json()).error;
+    const r = await fetch('/' + action, { method: 'POST', headers: { 'x-secret': key() } });
+    const d = await r.json().catch(() => ({}));
+    r.ok ? say(action === 'skip' ? 'Passé.' : 'File vidée.', 'ok') : say('Erreur : ' + d.error, 'err');
   };
 </script>
 </body>

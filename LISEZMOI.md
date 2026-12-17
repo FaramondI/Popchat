@@ -13,11 +13,12 @@ Tes potes envoient une image, une vidéo, un son ou un texte : ça s'affiche sur
 Le dossier `desktop/` contient une appli Windows : une fenêtre transparente, toujours au premier plan,
 que les clics traversent, et qui affiche l'overlay sur tout l'écran.
 
-- Installer : lancer `desktop/release/Popchat-Setup-1.4.0.exe` (à envoyer à tes potes).
+- Installer : lancer `desktop/release/Popchat-Setup-1.5.0.exe` (à envoyer à tes potes).
   Windows SmartScreen va prévenir « éditeur inconnu » : *Informations complémentaires → Exécuter quand même*.
-- Au premier lancement : entrer l'adresse Render, régler le volume. Démarrer avec Windows est coché par défaut.
+- Au premier lancement : entrer le mot de passe. Dans les réglages : écran, position, taille, durées, volume. « Enregistrer et tester » affiche un message de test chez toi seulement. Démarrer avec Windows est coché par défaut.
 - Icône près de l'horloge : envoyer un truc, pause, recharger, démarrer avec Windows, réglages, quitter.
 - **Ctrl+Alt+P** : pause / reprise (cache et coupe le son).
+- **Ctrl+Alt+S** : passer le message en cours, sur ton écran seulement.
 - Ne s'affiche pas par-dessus un jeu en plein écran exclusif : mettre le jeu en « fenêtré sans bordure ».
 
 Refaire l'installeur : `cd desktop`, `npm install`, `npm run dist`. Le chemin du dossier
@@ -33,8 +34,10 @@ doit être court (moins de ~150 caractères), sinon le build échoue.
 | `MAX_MB`   | taille max d'un fichier                               | 50     |
 | `PORT`     | port du serveur                                       | 3000   |
 
-Réglages de l'overlay dans l'adresse : `/overlay?key=MOTDEPASSE&volume=0.5&image=6&max=30`
-(volume de 0 à 1, durée d'une image en secondes, durée max d'une vidéo ou d'un son).
+Réglages de l'overlay dans l'adresse : `/overlay?key=MOTDEPASSE&volume=0.5&image=6&max=30&pos=bottom-right&size=50`
+(volume de 0 à 1, durée d'une image en secondes, durée max d'une vidéo ou d'un son,
+position : `center`, `top`, `bottom`, `left`, `right`, `top-left`, `top-right`, `bottom-left`, `bottom-right`,
+taille max des images et vidéos en % de l'écran, de 20 à 100).
 
 Les fichiers envoyés sont supprimés au bout d'1 h.
 
