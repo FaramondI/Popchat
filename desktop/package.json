@@ -1,13 +1,13 @@
 {
   "name": "popchat",
   "productName": "Popchat",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Affiche par-dessus l'écran les images, vidéos et sons envoyés par tes potes",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis --publish never"
   },
   "devDependencies": {
     "electron": "^39.0.0",
@@ -28,6 +28,14 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "FaramondI",
+      "repo": "Popchat"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

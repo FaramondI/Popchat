@@ -46,6 +46,19 @@
   details { margin-top: 34px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 14px; }
   summary { cursor: pointer; font-weight: 600; }
   .row { display: flex; gap: 10px; margin-top: 10px; }
+  #recent { margin-top: 26px; }
+  #recent h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); }
+  #recent[hidden] { display: none; }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; }
+  .tile { position: relative; }
+  .tile > button.use { width: 100%; aspect-ratio: 1; border-radius: 10px; border: 1px solid var(--line); background: var(--card) center / cover no-repeat;
+    color: var(--text); font-size: 30px; cursor: pointer; display: flex; align-items: flex-end; justify-content: center; padding: 0; overflow: hidden; }
+  .tile > button.use span { width: 100%; font-size: 11px; background: rgba(0,0,0,.65); padding: 3px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .icon { position: absolute; top: 18%; left: 0; right: 0; text-align: center; pointer-events: none; }
+  .tile .star, .tile .del { position: absolute; top: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(0,0,0,.65); color: #fff; cursor: pointer; font-size: 13px; padding: 0; }
+  .tile .star { left: 4px; } .tile .del { right: 4px; }
+  .tile .star[aria-pressed=true] { color: #ffd54f; }
+  input[readonly] { opacity: .7; }
   .row button { flex: 1; padding: 11px; border-radius: 10px; border: 0; background: #3a3a3d; color: var(--text); font-weight: 700; font-size: 15px; cursor: pointer; }
 </style>
 </head>
@@ -79,6 +92,11 @@
   <progress id="bar" max="1"></progress>
 </form>
 <div id="status" role="status" aria-live="polite"></div>
+
+<section id="recent" hidden>
+  <h2>Récents et favoris (gardés sur cet appareil)</h2>
+  <div id="tiles"></div>
+</section>
 
 <details>
   <summary>Streamer</summary>
@@ -114,7 +132,10 @@
       if (r.status === 403) { live.className = ''; live.textContent = 'Mauvais mot de passe'; return; }
       if (!r.ok) throw 0;
       live.className = d.viewers ? 'on' : '';
-      live.textContent = d.viewers == null ? 'En ligne' : d.viewers + (d.viewers > 1 ? ' écrans connectés' : ' écran connecté');
+      live.textContent = (d.viewers == null ? 'En ligne' : d.viewers + (d.viewers > 1 ? ' écrans connectés' : ' écran connecté'))
+        + (d.queue ? ` · ${d.queue} en attente` : '');
+      // Mot de passe perso : le pseudo est celui donné par le streamer.
+      if (d.name) { $('from').value = d.name; $('from').readOnly = true; } else $('from').readOnly = false;
     } catch { clearTimeout(wakeTimer); live.className = 'wait'; live.textContent = 'Serveur injoignable'; }
   }
   refreshLive(); setInterval(() => document.hidden || refreshLive(), 20000);
@@ -148,6 +169,68 @@
   document.addEventListener('paste', e => { const f = [...e.clipboardData.files][0]; if (f) { e.preventDefault(); setFile(f); } });
   $('text').oninput = () => $('count').textContent = $('text').value.length + '/200';
 
+  // --- Compression des photos : plus rapide à envoyer et moins de données pour le serveur gratuit ---
+  // shortcut: les vidéos ne sont pas recompressées (trop lourd pour un téléphone) ; limite côté serveur seulement.
+  async function shrink(f) {
+    if (!/^image\/(jpeg|png|webp)$/.test(f.type) || f.size < 600 * 1024) return f; // GIF gardés : animés
+    try {
+      const img = await createImageBitmap(f), k = Math.min(1, 1920 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const b = await new Promise(r => c.toBlob(r, 'image/webp', 0.85));
+      return b && b.type === 'image/webp' && b.size < f.size ? new File([b], f.name.replace(/\.\w+$/, '') + '.webp', { type: 'image/webp' }) : f;
+    } catch { return f; }
+  }
+
+  // --- Récents et favoris : les fichiers restent sur l'appareil (IndexedDB), on les renvoie en un clic ---
+  const db = new Promise((ok, ko) => {
+    const r = indexedDB.open('popchat', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('files', { keyPath: 'id', autoIncrement: true });
+    r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+  });
+  const store = async mode => (await db).transaction('files', mode).objectStore('files');
+  const all = async () => { const st = await store('readonly'); return new Promise(ok => { const r = st.getAll(); r.onsuccess = () => ok(r.result); r.onerror = () => ok([]); }); };
+  const put = async item => (await store('readwrite')).put(item);
+  const del = async id => (await store('readwrite')).delete(id);
+
+  async function remember(f, text) {
+    if (f.size > 15 * 1024 * 1024) return; // trop gros pour encombrer l'appareil
+    const items = await all();
+    const same = items.find(i => i.name === f.name && i.blob.size === f.size);
+    if (same) await del(same.id);
+    await put({ name: f.name, type: f.type, blob: f, text, fav: same?.fav || false, t: Date.now() });
+    const old = (await all()).filter(i => !i.fav).sort((a, b) => b.t - a.t).slice(12); // garde les 12 derniers
+    for (const i of old) await del(i.id);
+    drawTiles();
+  }
+
+  async function drawTiles() {
+    let items; try { items = await all(); } catch { return; }
+    items.sort((a, b) => (b.fav - a.fav) || (b.t - a.t));
+    for (const u of drawTiles.urls || []) URL.revokeObjectURL(u);
+    drawTiles.urls = [];
+    $('recent').hidden = !items.length;
+    $('tiles').replaceChildren(...items.map(i => {
+      const tile = document.createElement('div'), use = document.createElement('button'), label = document.createElement('span');
+      const star = document.createElement('button'), x = document.createElement('button'), kind = kindOf(i.type);
+      tile.className = 'tile';
+      use.type = 'button'; use.className = 'use'; use.title = 'Reprendre : ' + i.name;
+      label.textContent = i.text || i.name;
+      if (kind === 'image') { const u = URL.createObjectURL(i.blob); drawTiles.urls.push(u); use.style.backgroundImage = `url("${u}")`; }
+      else { const ic = document.createElement('div'); ic.className = 'icon'; ic.textContent = kind === 'audio' ? '🎵' : '🎬'; use.append(ic); }
+      use.append(label);
+      use.onclick = () => { setFile(new File([i.blob], i.name, { type: i.type })); $('text').value = i.text || ''; $('text').oninput(); $('go').focus(); };
+      star.type = x.type = 'button'; star.className = 'star'; x.className = 'del';
+      star.textContent = '★'; star.setAttribute('aria-pressed', i.fav); star.setAttribute('aria-label', i.fav ? 'Retirer des favoris' : 'Mettre en favori');
+      star.onclick = async () => { i.fav = !i.fav; await put(i); drawTiles(); };
+      x.textContent = '×'; x.setAttribute('aria-label', 'Oublier ' + i.name);
+      x.onclick = async () => { await del(i.id); drawTiles(); };
+      tile.append(use, star, x);
+      return tile;
+    }));
+  }
+  drawTiles();
+
   // --- Envoi (XHR pour voir la progression des gros fichiers) ---
   function upload(f) {
     return new Promise((ok, ko) => {
@@ -170,13 +253,17 @@
     $('go').disabled = true; say(file ? 'Envoi du fichier…' : 'Envoi…');
     if (file) $('bar').value = 0;
     try {
-      const media = file ? await upload(file) : '';
+      const sent = file && await shrink(file);
+      const dur = $('media').querySelector('audio, video')?.duration; // pour estimer la file d'attente
+      const media = sent ? await upload(sent) : '';
       const r = await fetch('/send', { method: 'POST', headers: { 'x-secret': key(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: file ? kindOf(file.type) : 'text', url: media, text, from: $('from').value }) });
+        body: JSON.stringify({ kind: sent ? kindOf(sent.type) : 'text', url: media, text, from: $('from').value, dur: Number.isFinite(dur) ? dur : undefined }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
+      if (sent) remember(sent, text).catch(() => {});
       localStorage.secret = key(); // retenu seulement s'il est bon
       $('keybox').classList.add('saved');
-      say(`Envoyé ! Affiché sur ${d.viewers} écran${d.viewers > 1 ? 's' : ''}.`, 'ok');
+      const wait = d.ahead ? ` ${d.ahead} message${d.ahead > 1 ? 's' : ''} avant le tien (environ ${d.wait} s).` : '';
+      say(`Envoyé ! Affiché sur ${d.viewers} écran${d.viewers > 1 ? 's' : ''}.${wait}`, 'ok');
       setFile(null); $('text').value = ''; $('count').textContent = '0/200';
       refreshLive();
     } catch (err) {

@@ -57,6 +57,7 @@
     <input id="max" type="range" min="5" max="120" step="5">
     <label for="volume">Volume <output id="volumeOut"></output></label>
     <input id="volume" type="range" min="0" max="1" step="0.05">
+    <label class="check"><input id="tts" type="checkbox"> Lire les textes à voix haute</label>
   </fieldset>
 
   <label class="check"><input id="autostart" type="checkbox"> Démarrer avec Windows</label>
@@ -79,7 +80,7 @@
   for (const k in show) $(k).oninput = () => $(k + 'Out').textContent = show[k]($(k).value);
 
   popchat.get().then(c => {
-    $('server').value = c.server; $('key').value = c.key || ''; $('autostart').checked = c.autostart;
+    $('server').value = c.server; $('key').value = c.key || ''; $('autostart').checked = c.autostart; $('tts').checked = !!c.tts;
     for (const d of c.displays) $('display').add(new Option(d.label, d.id, false, d.id === c.display));
     (document.querySelector(`input[name=pos][value="${c.pos}"]`) || document.querySelector('input[value=center]')).checked = true;
     for (const k in show) { $(k).value = c[k]; $(k).oninput(); }
@@ -90,7 +91,7 @@
     $('save').disabled = true;
     $('msg').textContent = 'Vérification du mot de passe… (jusqu\'à 1 min si le serveur dort)';
     const err = await popchat.save({
-      server: $('server').value, key: $('key').value, autostart: $('autostart').checked, display: $('display').value,
+      server: $('server').value, key: $('key').value, autostart: $('autostart').checked, tts: $('tts').checked, display: $('display').value,
       pos: document.querySelector('input[name=pos]:checked').value,
       size: $('size').value, image: $('image').value, max: $('max').value, volume: $('volume').value,
     });

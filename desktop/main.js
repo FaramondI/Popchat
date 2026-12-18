@@ -1,5 +1,6 @@
 // Popchat : fenêtre transparente, toujours devant, qui laisse passer les clics et affiche /overlay du serveur.
-const { app, BrowserWindow, Tray, Menu, screen, ipcMain, shell, globalShortcut, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, screen, ipcMain, shell, globalShortcut, nativeImage, powerMonitor } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path'), fs = require('fs');
 
 // Tests : POPCHAT_DATA=dossier lance une copie séparée qui ne touche pas à la vraie config.
@@ -9,17 +10,19 @@ if (!app.requestSingleInstanceLock()) app.quit();
 const CONFIG = path.join(app.getPath('userData'), 'config.json');
 const load = () => { try { return JSON.parse(fs.readFileSync(CONFIG, 'utf8')); } catch { return {}; } };
 const FIRST_RUN = !fs.existsSync(CONFIG);
-const DEFAULTS = { server: 'https://popchat-5mni.onrender.com', key: '', volume: 0.7, display: 0, pos: 'center', size: 70, image: 6, max: 30 };
+const DEFAULTS = { server: 'https://popchat-5mni.onrender.com', key: '', volume: 0.7, display: 0, pos: 'center', size: 70, image: 6, max: 30, tts: false };
 const POSITIONS = ['center', 'top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
 let config = { ...DEFAULTS, ...load() };
 const save = () => fs.writeFileSync(CONFIG, JSON.stringify(config, null, 2));
 
-let overlay, settings, tray, muted = false, retry;
+let overlay, settings, tray, muted = false, retry, loadId = 0, status = '', updateReady = false;
+const setStatus = t => { status = t; if (tray) refreshTray(); };
 
 function overlayUrl() {
   const u = new URL('/overlay', config.server);
   u.searchParams.set('autoplay', '1');
   for (const k of ['volume', 'pos', 'size', 'image', 'max']) u.searchParams.set(k, String(config[k]));
+  if (config.tts) u.searchParams.set('tts', '1');
   if (config.key) u.searchParams.set('key', config.key);
   return u.href;
 }
@@ -37,8 +40,6 @@ function createOverlay() {
   overlay.setIgnoreMouseEvents(true); // les clics passent à travers
   overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   overlay.webContents.on('will-navigate', e => e.preventDefault());
-  // Si le serveur dort (Render gratuit) ou si internet coupe : on réessaie.
-  overlay.webContents.on('did-fail-load', () => { clearTimeout(retry); retry = setTimeout(loadOverlay, 10000); });
   overlay.webContents.on('render-process-gone', () => setTimeout(loadOverlay, 2000));
   loadOverlay();
 }
@@ -51,10 +52,29 @@ const local = m => overlay && overlay.webContents.executeJavaScript(`window.popc
 const testOverlay = () => local({ kind: 'text', text: 'Popchat est prêt ✔', from: 'test, visible que chez toi' });
 const skipLocal = () => local({ kind: 'skip' });
 
-function loadOverlay() {
+// Au démarrage du PC, internet n'est pas encore là et Render dort : sa page « réveil » s'afficherait
+// en plein écran. On attend donc que le serveur réponde vraiment avant d'afficher quoi que ce soit.
+async function loadOverlay() {
   if (!config.server || !overlay) return;
-  overlay.loadURL(overlayUrl());
-  overlay.showInactive();
+  const id = ++loadId, again = (t, ms = 10000) => { setStatus(t); clearTimeout(retry); retry = setTimeout(loadOverlay, ms); };
+  clearTimeout(retry);
+  overlay.hide();
+  if (!config.key) { setStatus('Mot de passe à mettre dans les réglages'); return; } // évite de compter un échec
+  setStatus('Connexion au serveur…');
+  let r;
+  try { r = await fetch(new URL('/check', config.server), { headers: { 'x-secret': config.key }, signal: AbortSignal.timeout(90000) }); } catch {}
+  if (id !== loadId) return;
+  if (!r) return again('Serveur injoignable, nouvel essai…');
+  if (r.status === 403) { setStatus('Mot de passe incorrect'); return openSettings(); }
+  if (r.status === 429) return again('Trop d\'essais, nouvel essai dans 15 min', 15 * 60 * 1000);
+  if (!r.ok && r.status !== 404) return again('Serveur pas prêt, nouvel essai…'); // 404 = vieux serveur sans /check
+  try { await overlay.loadURL(overlayUrl()); } catch { if (id === loadId) again('Chargement raté, nouvel essai…'); return; }
+  if (id !== loadId) return;
+  // On vérifie que c'est bien notre page, pas une page d'attente du serveur.
+  const ours = await overlay.webContents.executeJavaScript('!!window.popchatLocal').catch(() => false);
+  if (!ours) return again('Serveur pas prêt, nouvel essai…');
+  setStatus('');
+  if (!muted) overlay.showInactive();
 }
 
 function openSettings() {
@@ -70,14 +90,16 @@ function openSettings() {
 function toggleMute() {
   muted = !muted;
   overlay.webContents.setAudioMuted(muted);
-  muted ? overlay.hide() : overlay.showInactive();
+  muted || status ? overlay.hide() : overlay.showInactive();
   refreshTray();
 }
 
 function refreshTray() {
   const autostart = app.getLoginItemSettings().openAtLogin;
-  tray.setToolTip(muted ? 'Popchat (en pause)' : 'Popchat');
+  tray.setToolTip(status ? 'Popchat — ' + status : muted ? 'Popchat (en pause)' : 'Popchat');
   tray.setContextMenu(Menu.buildFromTemplate([
+    ...(status ? [{ label: status, enabled: false }, { type: 'separator' }] : []),
+    ...(updateReady ? [{ label: 'Redémarrer pour mettre à jour', click: () => autoUpdater.quitAndInstall(true, true) }] : []),
     { label: 'Envoyer un truc…', enabled: !!config.server, click: () => shell.openExternal(new URL('/', config.server).href) },
     { label: muted ? 'Reprendre' : 'Mettre en pause', accelerator: 'Ctrl+Alt+P', click: toggleMute },
     { label: 'Passer ce message (chez moi)', accelerator: 'Ctrl+Alt+S', click: skipLocal },
@@ -115,7 +137,7 @@ ipcMain.handle('save-config', async (_e, next) => {
   const n = (v, lo, hi, def) => Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : def;
   config = { server: url.origin, key: String(next.key), volume: n(next.volume, 0, 1, 0.7),
     display: +next.display || 0, pos: POSITIONS.includes(next.pos) ? next.pos : 'center',
-    size: n(next.size, 20, 100, 70), image: n(next.image, 2, 30, 6), max: n(next.max, 5, 120, 30) };
+    size: n(next.size, 20, 100, 70), image: n(next.image, 2, 30, 6), max: n(next.max, 5, 120, 30), tts: !!next.tts };
   save();
   placeOverlay();
   overlay.webContents.once('did-finish-load', () => setTimeout(testOverlay, 1500)); // montre où ça s'affiche
@@ -137,7 +159,22 @@ app.whenReady().then(() => {
   // Écran branché, débranché ou changé de résolution.
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, placeOverlay);
   if (FIRST_RUN) openSettings(); // le mot de passe reste à taper
+  powerMonitor.on('resume', () => setTimeout(loadOverlay, 5000)); // sortie de veille : connexion à refaire
+  startUpdates();
 });
+
+// Mises à jour depuis les GitHub Releases du projet (rien à réinstaller à la main).
+function startUpdates() {
+  if (!app.isPackaged) return;
+  autoUpdater.on('error', () => {}); // pas d'internet, pas de release : on réessaiera plus tard
+  autoUpdater.on('update-downloaded', () => {
+    // Juste après l'allumage du PC, on installe tout de suite : personne n'est en plein live.
+    if (process.uptime() < 300) return autoUpdater.quitAndInstall(true, true);
+    updateReady = true; refreshTray(); // sinon : au prochain démarrage, ou via le menu
+  });
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  setTimeout(check, 20000); setInterval(check, 6 * 3600 * 1000);
+}
 
 app.on('second-instance', openSettings);
 app.on('window-all-closed', e => e.preventDefault()); // reste dans la barre des tâches

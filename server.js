@@ -4,6 +4,11 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const PORT = process.env.PORT || 3000;
 const SECRET = process.env.SECRET || '';     // mot de passe pour envoyer (vide = tout le monde)
 const ADMIN = process.env.ADMIN || '';       // mot de passe streamer pour passer / vider (vide = désactivé)
+const VIEW = process.env.VIEW || '';         // code d'overlay : permet seulement d'afficher (OBS, appli)
+// Un mot de passe par pote : FRIENDS="Léo:motdepasse1,Sam:motdepasse2" (le pseudo affiché est imposé)
+const FRIENDS = (process.env.FRIENDS || '').split(',').map(p => p.trim()).filter(Boolean).map(p => {
+  const i = p.indexOf(':'); return { name: p.slice(0, i).trim().slice(0, 30), key: p.slice(i + 1).trim() };
+}).filter(f => f.name && f.key);
 const COOLDOWN = (+process.env.COOLDOWN || 10) * 1000; // délai entre deux envois par personne
 const MAX = (+process.env.MAX_MB || 50) * 1024 * 1024;
 const KEEP = 60 * 60 * 1000; // les fichiers envoyés sont supprimés après 1 h
@@ -28,8 +33,9 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000);
 
-// shortcut: anti-spam par IP en mémoire ; l'en-tête de proxy peut être falsifié si le serveur est exposé sans tunnel/proxy.
-const ipOf = req => req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress;
+// Le proxy (Render, cloudflared) AJOUTE la vraie IP à la fin de X-Forwarded-For ; le début peut être inventé par le client.
+// shortcut: suppose un seul proxy devant le serveur ; régler si on en ajoute un autre.
+const ipOf = req => (req.headers['x-forwarded-for'] || '').split(',').pop().trim() || req.socket.remoteAddress;
 const last = { send: new Map(), upload: new Map() };
 const waitLeft = (kind, req) => {
   const ip = ipOf(req), now = Date.now(), left = (last[kind].get(ip) || 0) + COOLDOWN - now;
@@ -39,13 +45,38 @@ const waitLeft = (kind, req) => {
 };
 
 const json = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
+const hash6 = s => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 6);
 
 // Comparaison à temps constant (on compare des empreintes de même longueur).
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => !!b && crypto.timingSafeEqual(sha(a), sha(b));
 const keyOf = req => req.headers['x-secret'] || new URL(req.url, 'http://x').searchParams.get('key') || '';
-const isAdmin = req => same(keyOf(req), ADMIN);
-const authed = req => !SECRET || same(keyOf(req), SECRET) || isAdmin(req);
+// Rôle du mot de passe : admin > pote (nommé) > ami (SECRET commun) > view (afficher seulement).
+function roleOf(req) {
+  const k = keyOf(req);
+  if (same(k, ADMIN)) return { role: 'admin' };
+  // pas de .find : on compare toutes les clés pour garder un temps constant
+  let friend = null; for (const f of FRIENDS) if (same(k, f.key)) friend = f;
+  if (friend) return { role: 'friend', name: friend.name };
+  if (same(k, SECRET) || (!SECRET && !FRIENDS.length)) return { role: 'friend' };
+  if (same(k, VIEW)) return { role: 'view' };
+  return null;
+}
+const isAdmin = req => roleOf(req)?.role === 'admin';
+const canSend = req => ['admin', 'friend'].includes(roleOf(req)?.role);
+
+// File d'attente estimée (chaque écran a la sienne, mais elles avancent au même rythme).
+let line = [];
+const tidy = () => { const now = Date.now(); line = line.filter(p => p.end > now); return now; };
+function enqueue(ms) {
+  const now = tidy(), start = line.length ? line[line.length - 1].end : now;
+  line.push({ end: start + ms });
+  return { ahead: line.length - 1, wait: Math.round((start - now) / 1000) };
+}
+function skipLine() {
+  const now = tidy(); if (!line.length) return;
+  const cut = line.shift().end - now; for (const p of line) p.end -= cut;
+}
 
 // Anti-devinette : 10 mauvais mots de passe → IP bloquée 15 min.
 const fails = new Map();
@@ -68,11 +99,17 @@ const readBody = (req, cb) => {
 
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
+  res.setHeader('X-Content-Type-Options', 'nosniff'); // le navigateur respecte le type annoncé
+
+  // Pour un ping externe qui garde le serveur éveillé ; id = empreinte de ton IP vue par le serveur (débogage).
+  if (url.pathname === '/ping') return json(res, 200, { ok: true, id: hash6(ipOf(req)) });
 
   // Toute route protégée : refuse les IP bloquées, compte les mauvais mots de passe.
   if (url.pathname === '/events' || url.pathname === '/check' || req.method === 'POST') {
     if (blocked(req)) return json(res, 429, { error: 'trop d\'essais, réessaie dans 15 min' });
-    const ok = url.pathname === '/skip' || url.pathname === '/clear' ? isAdmin(req) : authed(req);
+    const r = roleOf(req);
+    const ok = url.pathname === '/skip' || url.pathname === '/clear' ? r?.role === 'admin'
+      : req.method === 'POST' ? r && r.role !== 'view' : !!r;
     if (!ok) { failed(req); return json(res, 403, { error: 'mauvais mot de passe' }); }
   }
 
@@ -81,7 +118,10 @@ http.createServer((req, res) => {
     return fs.createReadStream(path.join(__dirname, url.pathname === '/' ? 'send.html' : 'overlay.html')).pipe(res);
   }
 
-  if (req.method === 'GET' && url.pathname === '/check') return json(res, 200, { ok: true, viewers: clients.size }); // mot de passe bon
+  if (req.method === 'GET' && url.pathname === '/check') { // mot de passe bon
+    const r = roleOf(req); tidy();
+    return json(res, 200, { ok: true, role: r.role, name: r.name, viewers: clients.size, queue: line.length });
+  }
 
   if (req.method === 'GET' && url.pathname === '/events') {
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache',
@@ -95,12 +135,12 @@ http.createServer((req, res) => {
   if (req.method === 'GET' && m && MIME[m[2]]) {
     const file = path.join(UP, m[1]);
     if (!fs.existsSync(file)) return json(res, 404, { error: 'introuvable' });
-    res.writeHead(200, { 'Content-Type': MIME[m[2]], 'Cache-Control': 'public, max-age=3600' });
+    res.writeHead(200, { 'Content-Type': MIME[m[2]], 'Cache-Control': 'public, max-age=3600',
+      'Content-Security-Policy': "default-src 'none'; sandbox" }); // ouvert seul, un fichier ne peut rien exécuter
     return fs.createReadStream(file).pipe(res);
   }
 
   if (req.method === 'POST' && url.pathname === '/upload') {
-    if (!authed(req)) return json(res, 403, { error: 'mauvais mot de passe' });
     const ext = EXT[req.headers['content-type']];
     if (!ext) return json(res, 415, { error: 'format non supporté' });
     if (+req.headers['content-length'] > MAX) return json(res, 413, { error: `fichier trop gros (${MAX >> 20} Mo max)` });
@@ -117,27 +157,32 @@ http.createServer((req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/send') {
-    if (!authed(req)) return json(res, 403, { error: 'mauvais mot de passe' });
     return readBody(req, msg => {
       if (!msg) return json(res, 400, { error: 'JSON invalide' });
-      const { kind, url: u = '', text = '', from = '' } = msg;
+      const { kind, url: u = '', text = '', dur } = msg;
+      const who = roleOf(req), from = who.name || msg.from || ''; // un pote nommé ne peut pas changer de pseudo
       if (!['image', 'video', 'audio', 'text'].includes(kind)) return json(res, 400, { error: 'type invalide' });
       // Uniquement nos fichiers : un lien externe révélerait l'IP de chaque spectateur à son hébergeur.
       if (kind !== 'text' && !/^\/uploads\/[a-f0-9]{16}\.\w+$/.test(u)) return json(res, 400, { error: 'fichier invalide' });
       const wait = isAdmin(req) ? 0 : waitLeft('send', req);
       if (wait) return json(res, 429, { error: `attends encore ${wait} s` });
       broadcast({ kind, url: u, text: String(text).slice(0, 200), from: String(from).slice(0, 30) });
-      json(res, 200, { ok: true, viewers: clients.size });
+      // durée estimée : celle du fichier (donnée par la page) ou 6 s pour une image / un texte
+      const ms = (kind === 'audio' || kind === 'video' ? Math.min(30, Math.max(1, +dur || 30)) : 6) * 1000 + 500;
+      json(res, 200, { ok: true, viewers: clients.size, ...enqueue(ms) });
     });
   }
 
   if (req.method === 'POST' && (url.pathname === '/skip' || url.pathname === '/clear')) {
     if (!isAdmin(req)) return json(res, 403, { error: 'réservé au streamer' });
     broadcast({ kind: url.pathname.slice(1) });
+    if (url.pathname === '/skip') skipLine(); else line = [];
     return json(res, 200, { ok: true });
   }
 
   json(res, 404, { error: 'introuvable' });
 }).listen(PORT, () => console.log(`Livechat sur http://localhost:${PORT}  (overlay : /overlay)`
   + (SECRET ? '' : '\n  ⚠ pas de SECRET : tout le monde avec le lien peut envoyer')
-  + (ADMIN ? '' : '\n  ⚠ pas d\'ADMIN : boutons Passer / Vider désactivés')));
+  + (ADMIN ? '' : '\n  ⚠ pas d\'ADMIN : boutons Passer / Vider désactivés')
+  + (FRIENDS.length ? `\n  ${FRIENDS.length} pote(s) avec leur propre mot de passe` : '')
+  + (VIEW ? '\n  code d\'overlay (VIEW) actif' : '')));

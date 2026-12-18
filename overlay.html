@@ -43,11 +43,11 @@
 <div id="unlock"><button>Cliquer pour activer le son</button></div>
 <script>
   const stage = document.getElementById('stage'), unlock = document.getElementById('unlock');
-  // Réglages par l'adresse : /overlay?volume=0.5&image=6&max=30&pos=bottom-right&size=50
+  // Réglages par l'adresse : /overlay?volume=0.5&image=6&max=30&pos=bottom-right&size=50&tts=1&norm=0
   const q = new URLSearchParams(location.search);
   // OBS et l'appli Popchat (?autoplay=1) autorisent le son ; un navigateur normal demande un clic d'abord.
   if (window.obsstudio || q.has('autoplay')) unlock.remove();
-  else unlock.onclick = () => unlock.remove();
+  else unlock.onclick = () => { unlock.remove(); audio()?.resume(); };
 
   const num = (name, lo, hi, def) => { const v = parseFloat(q.get(name)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def; };
   const VOLUME = num('volume', 0, 1, 1);
@@ -57,6 +57,34 @@
   stage.style.setProperty('--y', edge[parts.find(p => p === 'top' || p === 'bottom')] || 'center');
   stage.style.setProperty('--x', edge[parts.find(p => p === 'left' || p === 'right')] || 'center');
   document.documentElement.style.setProperty('--size', num('size', 20, 100, 70));
+  const TTS = q.get('tts') === '1' && 'speechSynthesis' in window, NORM = q.get('norm') !== '0';
+
+  // Volume égalisé : un compresseur baisse les sons trop forts. Si l'audio web est bloqué, son normal.
+  let ctx = null, bus = null;
+  function audio() {
+    if (!NORM || !window.AudioContext) return null;
+    if (!ctx) {
+      ctx = new AudioContext();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -24; comp.knee.value = 12; comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.25;
+      bus = ctx.createGain(); bus.gain.value = VOLUME * 1.4; // rattrape le volume perdu par la compression
+      bus.connect(comp).connect(ctx.destination);
+    }
+    return ctx;
+  }
+  function route(el) {
+    const c = audio();
+    if (c && c.state === 'running') { el.volume = 1; c.createMediaElementSource(el).connect(bus); }
+    else el.volume = VOLUME;
+  }
+  audio()?.resume().catch(() => {});
+
+  function speak(text) {
+    if (!TTS || !text) return null;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'fr-FR'; u.volume = VOLUME; speechSynthesis.cancel(); speechSynthesis.speak(u);
+    return u;
+  }
 
   const queue = []; let busy = false, finish = null;
   const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
@@ -81,25 +109,40 @@
     busy = true;
     const m = queue.shift();
     stage.replaceChildren();
-    let el = null;
+    let el = null, timer, spoken = null;
     if (m.kind === 'image') el = make('img');
-    if (m.kind === 'video') { el = make('video'); el.autoplay = true; }
-    if (m.kind === 'audio') { el = new Audio(); el.autoplay = true; }
-    if (el) { el.src = m.url; if ('volume' in el) el.volume = VOLUME; }
-    if (m.kind === 'audio') stage.append(audioCard(m, el));
-    else {
-      if (el) stage.append(el);
-      if (m.text || m.from) stage.append(caption(m));
-    }
-    let timer;
+    if (m.kind === 'video') el = make('video');
+    if (m.kind === 'audio') el = new Audio();
     const done = finish = () => {
       if (finish !== done) return; // déjà terminé (passé à la main)
       finish = null; clearTimeout(timer);
+      if (spoken) speechSynthesis.cancel();
       if (el && el.pause) { el.pause(); el.removeAttribute('src'); }
       stage.replaceChildren(); busy = false; next();
     };
-    if (m.kind === 'video' || m.kind === 'audio') { el.onended = done; el.onerror = done; timer = setTimeout(done, MAX_MS); }
-    else { if (el) el.onerror = done; timer = setTimeout(done, IMAGE_MS); }
+    // On attend que le fichier soit chargé avant de l'afficher : pas d'image vide ni de vidéo qui saccade.
+    const show = () => {
+      if (finish !== done) return;
+      clearTimeout(timer);
+      if (m.kind === 'audio') stage.append(audioCard(m, el));
+      else {
+        if (el) stage.append(el);
+        if (m.text || m.from) stage.append(caption(m));
+      }
+      if (el && el.play) { route(el); el.onended = done; el.play().catch(done); timer = setTimeout(done, MAX_MS); }
+      else {
+        if (m.kind === 'text' || m.kind === 'image') spoken = speak(m.text);
+        const t0 = Date.now();
+        timer = setTimeout(function wait() { // l'image reste le temps que la voix finisse de lire (max MAX_MS)
+          if (spoken && speechSynthesis.speaking && Date.now() - t0 < MAX_MS) timer = setTimeout(wait, 300); else done();
+        }, IMAGE_MS);
+      }
+    };
+    if (!el) return show();
+    el.onerror = done;
+    if (m.kind === 'image') el.onload = show; else { el.preload = 'auto'; el.oncanplaythrough = () => { el.oncanplaythrough = null; show(); }; }
+    timer = setTimeout(done, 20000); // fichier introuvable ou trop lent : on passe
+    el.src = m.url;
   }
 
   function receive(m) {
